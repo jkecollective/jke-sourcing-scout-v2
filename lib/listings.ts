@@ -13,14 +13,14 @@ function keywords(item: AiIdentification): string[] {
 }
 
 export function generateListingCopy(item: AiIdentification): ListingCopy {
-  const title = cleanTitle([item.brand, item.department, item.itemType, item.size, item.color, item.material, item.modelLine !== "Not visible" ? item.modelLine : ""]);
+  const title = cleanTitle([item.brand, item.itemType, item.modelOrLine !== "Unknown" ? item.modelOrLine : "", item.size !== "Not applicable" ? item.size : "", item.color, item.material]);
   const keywordLine = keywords(item).join(", ");
   const depopHashtags = keywords(item).slice(0, 5).map((word) => "#" + word);
   const depopDescription = [title, "", item.conditionNotes, "Great for resale, casual wear, or styling depending on fit.", "", depopHashtags.join(" ")].join("\n").slice(0, 999);
 
   return {
     ebayTitle: title,
-    ebayDescription: title + "\n\nCondition:\n" + item.conditionNotes + "\n\nFeatures:\n- Brand: " + item.brand + "\n- Size: " + item.size + "\n- Color: " + item.color + "\n- Material: " + item.material + "\n- Type: " + item.itemType + "\n\nFlaws:\nPlease review photos carefully for overall condition.\n\nShipping:\nShips within 1 business day.\n\nKeywords:\n" + keywordLine,
+    ebayDescription: title + "\n\nCondition:\n" + item.conditionNotes + "\n\nDetails:\n- Category: " + item.itemCategory + "\n- Brand: " + item.brand + "\n- Model/Line: " + item.modelOrLine + "\n- Size: " + item.size + "\n- Color: " + item.color + "\n- Material: " + item.material + "\n- Type: " + item.itemType + "\n- Style/SKU: " + item.styleCodeOrSku + "\n\nFlaws:\nPlease review photos carefully for overall condition.\n\nShipping:\nShips within 1 business day.\n\nKeywords:\n" + keywordLine,
     depopDescription,
     depopHashtags,
     mercariTitle: title.slice(0, 80),

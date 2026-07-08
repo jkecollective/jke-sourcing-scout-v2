@@ -1,38 +1,8 @@
-import type { AiIdentification } from "./types";
-
-const fallbackBrands = [
-  "Nike", "Adidas", "Carhartt", "Columbia", "Patagonia", "The North Face", "Rawgear", "Comfort Colors",
-  "Assholes Live Forever", "Last Call Co", "Kill Crew", "Levi's", "Wrangler", "Harley-Davidson", "Lululemon"
-];
-
-export function mockAnalyzeImage(manualNote: string): AiIdentification {
-  const text = manualNote.toLowerCase();
-  const brand = fallbackBrands.find((item) => text.includes(item.toLowerCase())) ?? guessBrand(manualNote);
-  const itemType = text.includes("short") ? "Shorts" : text.includes("hoodie") ? "Hoodie" : text.includes("shoe") ? "Shoes" : text.includes("jean") ? "Jeans" : text.includes("jacket") ? "Jacket" : "T-Shirt";
-  const size = manualNote.match(/\b(XXL|XL|L|M|S|XS|\d{2}x\d{2}|\d{2})\b/i)?.[1]?.toUpperCase() ?? "Not visible";
-  const color = inferColor(text);
-  const department = text.includes("women") ? "Women" : text.includes("kids") ? "Kids" : text.includes("unisex") ? "Unisex Adults" : "Men / Unisex";
-  const material = text.includes("wool") ? "Wool" : text.includes("linen") ? "Linen" : text.includes("poly") ? "Polyester" : text.includes("cotton") ? "Cotton" : "Not visible";
-  const terms = makeTerms({ brand, itemType, size, color, manualNote });
-
-  return {
-    brand,
-    itemType,
-    department,
-    size,
-    color,
-    material,
-    modelLine: manualNote.match(/["']([^"']{3,70})["']/)?.[1] ?? "Not visible",
-    conditionNotes: text.includes("new") ? "Looks or was described as near-new; verify tags and wear." : "Condition not fully verified from mock mode; inspect stains, holes, pilling, odors, and graphic cracking.",
-    authenticityNotes: "Mock mode: verify tags, stitching, fabric quality, logo placement, RN/style numbers, and any suspicious misspellings.",
-    resaleNotes: "Use the generated queries for comps and enter manual sold data if eBay sold/completed data is unavailable.",
-    confidenceScore: manualNote.trim() ? 74 : 48,
-    suggestedSearchTerms: terms
-  };
-}
+import type { AiIdentification, Recommendation } from "./types";
 
 export async function analyzeWithOpenAiVision(imageBase64: string | null, manualNote: string): Promise<AiIdentification> {
-  if (!process.env.OPENAI_API_KEY || !imageBase64) return mockAnalyzeImage(manualNote);
+  if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not configured on the server.");
+  if (!imageBase64) throw new Error("A photo is required for analysis.");
 
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
@@ -42,62 +12,74 @@ export async function analyzeWithOpenAiVision(imageBase64: string | null, manual
     },
     body: JSON.stringify({
       model: "gpt-4.1-mini",
-      input: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "input_text",
-              text: "Identify this clothing resale item. Return compact JSON with brand, itemType, department, size, color, material, modelLine, conditionNotes, authenticityNotes, resaleNotes, confidenceScore, suggestedSearchTerms array. Do not invent details; say Not visible when unsure. Note from reseller: " + manualNote
-            },
-            { type: "input_image", image_url: imageBase64 }
-          ]
-        }
-      ],
+      input: [{
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: `You are a general thrift and resale item identification expert. Analyze the actual image, not its filename. The item may be clothing, shoes, a hat, bag, accessory, drinkware/tumbler, electronics, headphones/earbuds, sporting goods, golf gear, toy, home good, or another miscellaneous resale item.
+
+Never default to clothing or "T-Shirt." Examples: an Owala tumbler is Drinkware / Tumbler; Powerbeats Pro are Electronics / Wireless Earbuds; Vans shoes are Shoes / Sneakers. If the item is not apparel, department and size should be "Not applicable." When uncertain, use "Unknown" instead of guessing clothing.
+
+Return only JSON with: itemCategory, itemType, brand, modelOrLine, department, size, color, material, visibleText, styleCodeOrSku, conditionNotes, authenticityNotes, resaleNotes, confidence (integer 0-100), suggestedSearchTerms (3-5 precise eBay queries), and buyRecommendation containing recommendation (BUY, MAYBE, or PASS) plus reasons (2-4 short bullets).
+
+Only report details supported by the image or reseller note. Mention visible wear and limitations honestly. Do not claim authenticity from one image.
+
+Reseller note: ${manualNote || "None provided."}`
+          },
+          { type: "input_image", image_url: imageBase64 }
+        ]
+      }],
       text: { format: { type: "json_object" } }
     })
   });
 
-  if (!response.ok) return mockAnalyzeImage(manualNote);
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error("OpenAI Vision request failed (" + response.status + "): " + detail.slice(0, 300));
+  }
+
   const data = await response.json();
   const raw = data.output_text ?? data.output?.[0]?.content?.[0]?.text;
-  if (!raw) return mockAnalyzeImage(manualNote);
+  if (!raw) throw new Error("OpenAI returned no analysis.");
 
   try {
     const parsed = JSON.parse(raw) as Partial<AiIdentification>;
+    const recommendation = parsed.buyRecommendation?.recommendation;
     return {
-      brand: parsed.brand || "Unknown Brand",
-      itemType: parsed.itemType || "Unknown Item",
-      department: parsed.department || "Not visible",
-      size: parsed.size || "Not visible",
-      color: parsed.color || "Not visible",
-      material: parsed.material || "Not visible",
-      modelLine: parsed.modelLine || "Not visible",
+      itemCategory: clean(parsed.itemCategory),
+      itemType: clean(parsed.itemType),
+      brand: clean(parsed.brand),
+      modelOrLine: clean(parsed.modelOrLine),
+      department: clean(parsed.department),
+      size: clean(parsed.size),
+      color: clean(parsed.color),
+      material: clean(parsed.material),
+      visibleText: clean(parsed.visibleText),
+      styleCodeOrSku: clean(parsed.styleCodeOrSku),
       conditionNotes: parsed.conditionNotes || "Please inspect condition manually.",
-      authenticityNotes: parsed.authenticityNotes || "No authenticity concerns visible from image alone.",
-      resaleNotes: parsed.resaleNotes || "Run comps before buying.",
-      confidenceScore: Number(parsed.confidenceScore ?? 70),
-      suggestedSearchTerms: Array.isArray(parsed.suggestedSearchTerms) ? parsed.suggestedSearchTerms.slice(0, 5) : makeTerms({ brand: parsed.brand || "Unknown", itemType: parsed.itemType || "Item", size: parsed.size || "", color: parsed.color || "", manualNote })
+      authenticityNotes: parsed.authenticityNotes || "Authenticity cannot be confirmed from the supplied image alone.",
+      resaleNotes: parsed.resaleNotes || "Research comparable listings before buying.",
+      confidence: Math.max(0, Math.min(100, Number(parsed.confidence ?? 0))),
+      suggestedSearchTerms: Array.isArray(parsed.suggestedSearchTerms)
+        ? parsed.suggestedSearchTerms.map(String).filter(Boolean).slice(0, 5)
+        : [],
+      buyRecommendation: {
+        recommendation: isRecommendation(recommendation) ? recommendation : "MAYBE",
+        reasons: Array.isArray(parsed.buyRecommendation?.reasons)
+          ? parsed.buyRecommendation.reasons.map(String).slice(0, 4)
+          : ["Research market demand and condition before purchasing."]
+      }
     };
   } catch {
-    return mockAnalyzeImage(manualNote);
+    throw new Error("OpenAI returned an invalid structured analysis.");
   }
 }
 
-function guessBrand(note: string): string {
-  const words = note.trim().split(/\s+/).slice(0, 3).join(" ");
-  return words || "Unknown Brand";
+function clean(value: unknown): string {
+  return typeof value === "string" && value.trim() ? value.trim() : "Unknown";
 }
 
-function inferColor(text: string): string {
-  const colors = ["black", "white", "gray", "grey", "blue", "navy", "red", "green", "olive", "khaki", "tan", "brown", "yellow", "purple", "pink", "orange", "cream"];
-  const found = colors.find((color) => text.includes(color));
-  return found ? (found === "grey" ? "Gray" : found.charAt(0).toUpperCase() + found.slice(1)) : "Not visible";
-}
-
-function makeTerms(input: { brand: string; itemType: string; size: string; color: string; manualNote: string }): string[] {
-  const base = [input.brand, input.itemType, input.size, input.color].filter(Boolean).join(" ");
-  return [base, [input.brand, input.itemType, "resale"].join(" "), [input.brand, input.color, input.itemType].filter(Boolean).join(" "), input.manualNote.slice(0, 90)]
-    .filter((term, index, all) => term.trim() && all.indexOf(term) === index)
-    .slice(0, 5);
+function isRecommendation(value: unknown): value is Recommendation {
+  return value === "BUY" || value === "MAYBE" || value === "PASS";
 }

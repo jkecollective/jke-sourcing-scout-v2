@@ -17,28 +17,49 @@ export type ScoutSettings = {
 };
 
 export type AiIdentification = {
-  brand: string;
+  itemCategory: string;
   itemType: string;
+  brand: string;
+  modelOrLine: string;
   department: string;
   size: string;
   color: string;
   material: string;
-  modelLine: string;
+  visibleText: string;
+  styleCodeOrSku: string;
   conditionNotes: string;
   authenticityNotes: string;
   resaleNotes: string;
-  confidenceScore: number;
+  confidence: number;
   suggestedSearchTerms: string[];
+  buyRecommendation: {
+    recommendation: Recommendation;
+    reasons: string[];
+  };
+};
+
+export type EbayComparable = {
+  title: string;
+  price: number;
+  condition: string;
+  itemUrl: string;
+  imageUrl: string;
 };
 
 export type EbayResearch = {
   query: string;
   source: "ebay" | "mock" | "unavailable";
-  averageSoldPrice: number | null;
-  medianSoldPrice: number | null;
-  activeCompetition: number | null;
+  label: "Active Market Data" | "Unavailable";
+  activeListingCount: number | null;
+  minimumActivePrice: number | null;
+  maximumActivePrice: number | null;
+  averageActivePrice: number | null;
+  medianActivePrice: number | null;
+  sampleListings: EbayComparable[];
   suggestedListingPrice: number | null;
+  soldDataNote: "Sold comps unavailable from current API route.";
   confidenceNote: string;
+  error?: string;
 };
 
 export type BuyRecommendation = {
@@ -72,6 +93,7 @@ export type ClosetItem = {
   sku: string;
   brand: string;
   itemName: string;
+  itemCategory?: string;
   itemType: string;
   department: string;
   size: string;

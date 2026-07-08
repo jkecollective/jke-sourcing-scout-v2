@@ -5,9 +5,9 @@ A mobile-first reseller sourcing and listing workspace built for JKE Collective.
 ## Features
 
 - Dashboard with closet counts, listed/sold totals, inventory value, ready-to-list items, cross-list needs, and recent items.
-- Phone camera/photo upload with preview.
-- OpenAI Vision integration with a transparent mock fallback when no API key is configured.
-- Server-side eBay Browse API scaffold for active competition and suggested pricing.
+- Mobile Safari and desktop camera/photo upload with client-side resizing and preview.
+- OpenAI Vision identification for clothing, electronics, drinkware, sporting goods, toys, home goods, and other resale items.
+- Server-side eBay OAuth and Browse API integration for active competition, price statistics, and sample listings.
 - Honest sold-data behavior: the app says sold/completed data is unavailable when the configured API cannot provide it.
 - BUY / MAYBE / PASS scoring.
 - localStorage closet with editing, deletion, statuses, platform checklist, and platform prices.
@@ -56,11 +56,11 @@ All API credentials are read only in server routes. Do not place secrets in vari
 
 ## OpenAI Vision
 
-The scan route uses OpenAI only when `OPENAI_API_KEY` is configured and an image is provided. Without a key, the app uses a clearly labeled mock/manual analysis path so local development still works.
+The scan route requires an uploaded image and uses `OPENAI_API_KEY` only on the server. Missing keys and failed API requests produce clear user-facing setup errors; the app does not silently substitute a guessed clothing result.
 
 ## eBay Research
 
-The eBay route uses client credentials only on the server. The current Browse API scaffold can return active listing competition and active-price guidance. It does not fabricate sold/completed data. If sold data is unavailable, the UI states that directly and recommends manual comps.
+The eBay route exchanges the client credentials for an application token only on the server. Browse API results are labeled **Active Market Data** and include active listing count, price range, average, median, and sample listings. It does not fabricate sold/completed data; the UI explicitly states, "Sold comps unavailable from current API route."
 
 ## Vercel Deployment
 

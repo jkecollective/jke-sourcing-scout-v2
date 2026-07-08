@@ -35,7 +35,7 @@ export function makeBuyRecommendation(params: {
   shippingEstimate: number;
   settings: ScoutSettings;
 }): BuyRecommendation {
-  const resalePrice = params.research.medianSoldPrice ?? params.research.averageSoldPrice ?? params.research.suggestedListingPrice ?? 18;
+  const resalePrice = params.research.medianActivePrice ?? params.research.averageActivePrice ?? params.research.suggestedListingPrice ?? 18;
   const feeRate = params.settings.ebayFeePercent / 100;
   const estimatedFees = resalePrice * feeRate;
   const estimatedProfit = resalePrice - estimatedFees - params.purchaseCost - params.shippingEstimate;
@@ -57,7 +57,8 @@ export function makeBuyRecommendation(params: {
     resalePrice >= 30 ? "Strong estimated resale price" : resalePrice >= 15 ? "Decent estimated resale price" : "Low estimated resale price",
     estimatedProfit >= 15 ? "Profit clears a strong target" : estimatedProfit >= params.settings.minimumProfit ? "Profit clears minimum target" : "Profit is thin",
     roi >= 3 ? "ROI is strong" : roi >= params.settings.targetRoi ? "ROI is acceptable" : "ROI is below target",
-    params.research.source === "unavailable" ? "Sold data unavailable, use manual comps before buying" : params.research.confidenceNote
+    params.research.source === "unavailable" ? "Market data unavailable; research comps before buying" : params.research.confidenceNote,
+    params.research.soldDataNote
   ];
 
   return {

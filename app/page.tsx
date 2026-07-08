@@ -63,26 +63,40 @@ export default function Home() {
   const selectedItem = closet.find((item) => item.id === selectedId) ?? null;
 
   async function setImage(file: File | null) {
-    setPhotoFile(file);
+    setScanError("");
     setAnalysis(null);
     if (!file) {
+      setPhotoFile(null);
       setPhotoPreview("");
       return;
     }
-    setPhotoPreview(await fileToDataUrl(file));
+    try {
+      const compressed = await compressImage(file);
+      setPhotoFile(compressed);
+      setPhotoPreview(await fileToDataUrl(compressed));
+    } catch (error) {
+      setPhotoFile(null);
+      setPhotoPreview("");
+      setScanError(error instanceof Error ? error.message : "Could not read that image.");
+    }
   }
 
   async function analyzeItem() {
+    if (!photoFile) {
+      setScanError("Please take or upload a photo before analyzing.");
+      return;
+    }
     setScanLoading(true);
     setScanError("");
     try {
       const data = new FormData();
       data.append("note", scanNote);
       data.append("purchaseCost", String(purchaseCost));
-      if (photoFile) data.append("photo", photoFile);
+      data.append("photo", photoFile, photoFile.name || "scan.jpg");
       const response = await fetch("/api/analyze", { method: "POST", body: data });
-      if (!response.ok) throw new Error("Analysis failed. Try again or add more manual notes.");
-      setAnalysis((await response.json()) as AnalyzeResponse);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Analysis failed. Try again.");
+      setAnalysis(result as AnalyzeResponse);
     } catch (error) {
       setScanError(error instanceof Error ? error.message : "Analysis failed.");
     } finally {
@@ -99,6 +113,7 @@ export default function Home() {
       sku,
       brand: analysis.identification.brand,
       itemName: analysis.listingCopy.ebayTitle,
+      itemCategory: analysis.identification.itemCategory,
       itemType: analysis.identification.itemType,
       department: analysis.identification.department,
       size: analysis.identification.size,
@@ -234,7 +249,7 @@ function ScanView(props: {
     <section className="mt-5 grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
       <Panel title="Scan / Analyze">
         <label className="block rounded-3xl border-2 border-dashed border-slate-300 bg-field p-4 text-center active:bg-slate-100">
-          <input className="sr-only" type="file" accept="image/*" capture="environment" onChange={(event) => props.setImage(event.target.files?.[0] ?? null)} />
+          <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" capture="environment" onChange={(event) => { props.setImage(event.target.files?.[0] ?? null); event.currentTarget.value = ""; }} />
           {props.photoPreview ? <img src={props.photoPreview} alt="Selected item" className="max-h-80 w-full rounded-2xl object-cover" /> : <div className="py-8"><p className="text-lg font-black">Tap to take or upload photo</p><p className="mt-1 text-sm text-slate-500">Item, tag, logo, label, or garment.</p></div>}
         </label>
         <div className="mt-4 grid grid-cols-2 gap-3">
@@ -264,25 +279,67 @@ function AnalysisCard({ analysis, saveCurrentScan }: { analysis: AnalyzeResponse
       <div className={"rounded-3xl p-4 text-white " + recColor}>
         <p className="text-xs font-black uppercase tracking-[0.16em]">Recommendation</p>
         <p className="text-3xl font-black">{analysis.recommendation.recommendation}</p>
-        <p className="mt-1 text-sm">Score {analysis.recommendation.score}/100 ? Profit {currency(analysis.recommendation.estimatedProfit)} ? ROI {percent(analysis.recommendation.roi)}</p>
+        <p className="mt-1 text-sm">Score {analysis.recommendation.score}/100 · Profit {currency(analysis.recommendation.estimatedProfit)} · ROI {percent(analysis.recommendation.roi)}</p>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3">
+        <Metric label="Category" value={analysis.identification.itemCategory} />
         <Metric label="Brand" value={analysis.identification.brand} />
-        <Metric label="Type" value={analysis.identification.itemType} />
+        <Metric label="Item Type" value={analysis.identification.itemType} />
         <Metric label="Size" value={analysis.identification.size} />
         <Metric label="Color" value={analysis.identification.color} />
         <Metric label="Material" value={analysis.identification.material} />
-        <Metric label="Confidence" value={analysis.identification.confidenceScore + "%"} />
+        <Metric label="Confidence" value={analysis.identification.confidence + "%"} />
       </div>
+      <TextBlock title="Model / Line" text={analysis.identification.modelOrLine} />
+      <TextBlock title="Visible Text" text={analysis.identification.visibleText} />
+      <TextBlock title="Style Code / SKU" text={analysis.identification.styleCodeOrSku} />
       <TextBlock title="Condition" text={analysis.identification.conditionNotes} />
       <TextBlock title="Authenticity" text={analysis.identification.authenticityNotes} />
       <TextBlock title="Resale Notes" text={analysis.identification.resaleNotes} />
-      <TextBlock title="eBay Research" text={analysis.ebayResearch.confidenceNote} />
+      <ul className="mt-4 space-y-2 rounded-2xl bg-field p-3 text-sm text-slate-700">
+        {analysis.recommendation.reasons.map((reason) => <li key={reason}>- {reason}</li>)}
+      </ul>
+      <EbayMarketData research={analysis.ebayResearch} />
+      <p className="mt-4 text-xs font-black uppercase tracking-[0.12em] text-slate-500">Suggested Search Terms</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {analysis.identification.suggestedSearchTerms.map((term) => <span key={term} className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{term}</span>)}
       </div>
       <button onClick={saveCurrentScan} className="mt-4 w-full rounded-2xl bg-ink px-4 py-3 font-black text-white">Save to Closet</button>
     </Panel>
+  );
+}
+
+function EbayMarketData({ research }: { research: AnalyzeResponse["ebayResearch"] }) {
+  return (
+    <div className="mt-4 rounded-2xl border border-slate-200 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="font-black">eBay {research.label}</p>
+        <span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{research.query}</span>
+      </div>
+      {research.error ? <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{research.error}</p> : null}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Metric label="Active Listings" value={research.activeListingCount === null ? "Unavailable" : String(research.activeListingCount)} />
+        <Metric label="Price Range" value={research.minimumActivePrice === null || research.maximumActivePrice === null ? "Unavailable" : currency(research.minimumActivePrice) + " - " + currency(research.maximumActivePrice)} />
+        <Metric label="Average Active" value={research.averageActivePrice === null ? "Unavailable" : currency(research.averageActivePrice)} />
+        <Metric label="Median Active" value={research.medianActivePrice === null ? "Unavailable" : currency(research.medianActivePrice)} />
+      </div>
+      <p className="mt-3 text-sm text-slate-600">{research.confidenceNote}</p>
+      <p className="mt-2 text-sm font-bold text-amber-700">{research.soldDataNote}</p>
+      {research.sampleListings.length ? (
+        <div className="mt-4 space-y-2">
+          <p className="text-xs font-black uppercase tracking-[0.12em] text-slate-500">Sample Active Comps</p>
+          {research.sampleListings.map((comp) => (
+            <a key={comp.itemUrl || comp.title} href={comp.itemUrl} target="_blank" rel="noreferrer" className="flex gap-3 rounded-xl border border-slate-200 p-2">
+              {comp.imageUrl ? <img src={comp.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" /> : null}
+              <span className="min-w-0">
+                <span className="block line-clamp-2 text-sm font-bold">{comp.title}</span>
+                <span className="mt-1 block text-xs text-slate-500">{currency(comp.price)} · {comp.condition}</span>
+              </span>
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -410,5 +467,35 @@ function fileToDataUrl(file: File): Promise<string> {
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
+  });
+}
+
+async function compressImage(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) throw new Error("Please choose an image file.");
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    const image = await loadImage(sourceUrl);
+    const maxSide = 1600;
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("This browser could not prepare the image.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    if (!blob) throw new Error("This photo format could not be compressed. Try a JPEG photo.");
+    return new File([blob], "scan-" + Date.now() + ".jpg", { type: "image/jpeg" });
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("This photo could not be opened. Try taking a new JPEG photo."));
+    image.src = url;
   });
 }
