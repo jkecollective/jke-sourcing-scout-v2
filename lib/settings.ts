@@ -7,5 +7,6 @@ export const defaultSettings: ScoutSettings = {
   marketplaceFeePercent: 15,
   defaultShippingEstimate: 0,
   buyerPaysShipping: true,
-  aiEnabled: true
+  aiEnabled: true,
+  compMode: "activeOnly"
 };

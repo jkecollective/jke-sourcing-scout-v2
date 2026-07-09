@@ -15,7 +15,8 @@ The app is focused on one job: take/upload item photos or type a manual search, 
 - Server-side eBay OAuth using production client credentials.
 - eBay Browse API active listing research with sample comp links.
 - Honest sold-comp handling. The app does not fake sold data.
-- Manual sold-comp fallback when official sold data is unavailable.
+- Manual sold-comp fallback when official sold data is unavailable, with price, condition, and notes for each sold comp.
+- Settings toggle for Active-only mode or Manual sold comps mode.
 - Sourcing decision card with expected resale price, fees, shipping, cost, net profit, ROI, sell-through, max buy price, score, and reasons.
 - Saved scan history with edit-style actions: delete, rescan, mark purchased, export notes.
 - Settings for default cost, fee percent, target ROI, minimum profit, shipping, buyer-paid shipping, and AI on/off.
@@ -75,13 +76,27 @@ The app uses the official eBay OAuth client credentials flow and Browse API acti
 
 Active listing data is not the same as sold comps. Active prices are asking prices, not confirmed sale prices.
 
-Sold/completed comps are only shown if an official API route provides them. If unavailable, the app clearly says:
+The current implemented official eBay route is Browse API active search, so the UI labels it **Active Market Data** and shows:
+
+- active listing count
+- active price range
+- average active price
+- median active price
+- sample active comp links
+
+Sold/completed comps are only shown if a real sold source is available. The app does not label active listings as sold listings. If sold comps are unavailable from the current API route, the app clearly says:
 
 ```text
 Sold comps unavailable from current API route.
 ```
 
-Use the Manual Sold Comps section if you have sold count or average/median sold price from another source.
+Use **Manual Sold Comps mode** when you manually find real sold results. Enter 3-10 sold comps with:
+
+- price
+- condition
+- notes
+
+Those manual sold prices calculate average sold, median sold, low sold, high sold, and sell-through estimate when active count is available. The BUY / MAYBE / PASS card then uses sold prices instead of active asking prices.
 
 ## Vercel Deployment
 

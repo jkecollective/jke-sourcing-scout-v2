@@ -3,7 +3,7 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { defaultSettings } from "@/lib/settings";
 import { loadHistory, loadScanCache, loadSettings, saveHistory, saveScanCache, saveSettings } from "@/lib/storage";
-import type { AnalyzeResponse, SavedScan, ScoutSettings } from "@/lib/types";
+import type { AnalyzeResponse, ManualSoldComp, SavedScan, ScoutSettings } from "@/lib/types";
 import { currency, makeId, normalizeNumber, percent } from "@/lib/utils";
 
 type Tab = "Scan" | "Search" | "History" | "Settings";
@@ -20,7 +20,7 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [manualQuery, setManualQuery] = useState("");
-  const [manualComps, setManualComps] = useState({ active: "", sold: "", averageSold: "", medianSold: "" });
+  const [manualSoldComps, setManualSoldComps] = useState<ManualSoldComp[]>(emptySoldComps());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -101,10 +101,9 @@ export default function Home() {
         purchaseCost,
         settings,
         ...(useManualComps ? {
-          activeListingCount: blankToNull(manualComps.active),
-          soldListingCount: blankToNull(manualComps.sold),
-          averageSoldPrice: blankToNull(manualComps.averageSold),
-          medianSoldPrice: blankToNull(manualComps.medianSold)
+          manualSoldComps: cleanManualSoldComps(manualSoldComps),
+          identification: analysis?.identification,
+          currentResearch: analysis?.ebayResearch
         } : {})
       };
       const response = await fetch("/api/ebay/research", {
@@ -118,6 +117,41 @@ export default function Home() {
       setTab("Search");
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : "Search failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function applyManualSoldComps() {
+    if (!analysis) {
+      setError("Run a scan or search before adding manual sold comps.");
+      return;
+    }
+    const comps = cleanManualSoldComps(manualSoldComps);
+    if (comps.length < 3) {
+      setError("Enter at least 3 sold prices for a better sold-comp decision.");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/ebay/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: analysis.ebayResearch.query,
+          purchaseCost,
+          settings,
+          identification: analysis.identification,
+          currentResearch: analysis.ebayResearch,
+          manualSoldComps: comps
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Manual sold comp update failed.");
+      setAnalysis(result as AnalyzeResponse);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : "Manual sold comp update failed.");
     } finally {
       setLoading(false);
     }
@@ -198,6 +232,9 @@ export default function Home() {
             analyzeScan={analyzeScan}
             clearScan={clearScan}
             saveCurrentScan={saveCurrentScan}
+            manualSoldComps={manualSoldComps}
+            setManualSoldComps={setManualSoldComps}
+            applyManualSoldComps={applyManualSoldComps}
           />
         ) : null}
 
@@ -205,15 +242,17 @@ export default function Home() {
           <SearchTab
             manualQuery={manualQuery}
             setManualQuery={setManualQuery}
-            manualComps={manualComps}
-            setManualComps={setManualComps}
+            manualSoldComps={manualSoldComps}
+            setManualSoldComps={setManualSoldComps}
             purchaseCost={purchaseCost}
             setPurchaseCost={setPurchaseCost}
+            settings={settings}
             loading={loading}
             error={error}
             analysis={analysis}
             runManualSearch={runManualSearch}
             saveCurrentScan={saveCurrentScan}
+            applyManualSoldComps={applyManualSoldComps}
           />
         ) : null}
 
@@ -244,6 +283,9 @@ function ScanTab(props: {
   analyzeScan: () => void;
   clearScan: () => void;
   saveCurrentScan: () => void;
+  manualSoldComps: ManualSoldComp[];
+  setManualSoldComps: (value: ManualSoldComp[]) => void;
+  applyManualSoldComps: () => void;
 }) {
   return (
     <section className="mt-5 space-y-4">
@@ -287,7 +329,15 @@ function ScanTab(props: {
           <button onClick={props.clearScan} className="rounded-2xl border border-slate-300 bg-white px-4 py-4 font-black">Clear Scan</button>
         </div>
       </Panel>
-      <ResultCard analysis={props.analysis} saveCurrentScan={props.saveCurrentScan} />
+      <ResultCard
+        analysis={props.analysis}
+        saveCurrentScan={props.saveCurrentScan}
+        settings={props.settings}
+        manualSoldComps={props.manualSoldComps}
+        setManualSoldComps={props.setManualSoldComps}
+        applyManualSoldComps={props.applyManualSoldComps}
+        loading={props.loading}
+      />
     </section>
   );
 }
@@ -295,15 +345,17 @@ function ScanTab(props: {
 function SearchTab(props: {
   manualQuery: string;
   setManualQuery: (value: string) => void;
-  manualComps: { active: string; sold: string; averageSold: string; medianSold: string };
-  setManualComps: (value: { active: string; sold: string; averageSold: string; medianSold: string }) => void;
+  manualSoldComps: ManualSoldComp[];
+  setManualSoldComps: (value: ManualSoldComp[]) => void;
   purchaseCost: number;
   setPurchaseCost: (value: number) => void;
+  settings: ScoutSettings;
   loading: boolean;
   error: string;
   analysis: AnalyzeResponse | null;
   runManualSearch: (useManualComps: boolean) => void;
   saveCurrentScan: () => void;
+  applyManualSoldComps: () => void;
 }) {
   return (
     <section className="mt-5 space-y-4">
@@ -316,21 +368,40 @@ function SearchTab(props: {
         <ErrorText error={props.error} />
       </Panel>
       <Panel title="Manual Sold Comps">
-        <p className="text-sm text-slate-500">Use this when sold data is not available automatically and you already know the comp numbers.</p>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <TextInput label="Active Count" value={props.manualComps.active} onChange={(active) => props.setManualComps({ ...props.manualComps, active })} />
-          <TextInput label="Sold Count" value={props.manualComps.sold} onChange={(sold) => props.setManualComps({ ...props.manualComps, sold })} />
-          <TextInput label="Avg Sold" value={props.manualComps.averageSold} onChange={(averageSold) => props.setManualComps({ ...props.manualComps, averageSold })} />
-          <TextInput label="Median Sold" value={props.manualComps.medianSold} onChange={(medianSold) => props.setManualComps({ ...props.manualComps, medianSold })} />
-        </div>
+        <p className="text-sm text-slate-500">Enter real sold prices you found on eBay. Active prices are asking prices, not sold comps.</p>
+        <ManualSoldCompEditor comps={props.manualSoldComps} setComps={props.setManualSoldComps} />
         <button onClick={() => props.runManualSearch(true)} disabled={props.loading} className="mt-4 w-full rounded-2xl bg-ink px-4 py-3 font-black text-white disabled:bg-slate-400">Use Manual Comps</button>
       </Panel>
-      <ResultCard analysis={props.analysis} saveCurrentScan={props.saveCurrentScan} />
+      <ResultCard
+        analysis={props.analysis}
+        saveCurrentScan={props.saveCurrentScan}
+        settings={{ ...props.settings, compMode: "manualSold" }}
+        manualSoldComps={props.manualSoldComps}
+        setManualSoldComps={props.setManualSoldComps}
+        applyManualSoldComps={props.applyManualSoldComps}
+        loading={props.loading}
+      />
     </section>
   );
 }
 
-function ResultCard({ analysis, saveCurrentScan }: { analysis: AnalyzeResponse | null; saveCurrentScan: () => void }) {
+function ResultCard({
+  analysis,
+  saveCurrentScan,
+  settings,
+  manualSoldComps,
+  setManualSoldComps,
+  applyManualSoldComps,
+  loading
+}: {
+  analysis: AnalyzeResponse | null;
+  saveCurrentScan: () => void;
+  settings: ScoutSettings;
+  manualSoldComps: ManualSoldComp[];
+  setManualSoldComps: (value: ManualSoldComp[]) => void;
+  applyManualSoldComps: () => void;
+  loading: boolean;
+}) {
   if (!analysis) {
     return <Panel title="Decision"><p className="text-sm text-slate-500">Your BUY / MAYBE / PASS card will show here.</p></Panel>;
   }
@@ -356,6 +427,14 @@ function ResultCard({ analysis, saveCurrentScan }: { analysis: AnalyzeResponse |
       </ul>
       <IdentificationCard analysis={analysis} />
       <MarketCard analysis={analysis} />
+      {settings.compMode === "manualSold" ? (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+          <p className="font-black text-amber-950">Manual Sold Comps Mode</p>
+          <p className="mt-1 text-sm text-amber-800">Enter 3-10 real sold prices from eBay. When entered, the decision uses sold comps instead of active asking prices.</p>
+          <ManualSoldCompEditor comps={manualSoldComps} setComps={setManualSoldComps} />
+          <button onClick={applyManualSoldComps} disabled={loading} className="mt-4 w-full rounded-2xl bg-ink px-4 py-3 font-black text-white disabled:bg-slate-400">{loading ? "Updating" : "Recalculate From Sold Comps"}</button>
+        </div>
+      ) : null}
       <button onClick={saveCurrentScan} className="mt-4 w-full rounded-2xl bg-ink px-4 py-4 font-black text-white">Save Result</button>
     </Panel>
   );
@@ -389,15 +468,31 @@ function MarketCard({ analysis }: { analysis: AnalyzeResponse }) {
   const market = analysis.ebayResearch;
   return (
     <div className="mt-4 rounded-2xl border border-slate-200 p-3">
-      <p className="font-black">eBay {market.label}</p>
+      <p className="font-black">eBay Active Market Data</p>
+      <p className="mt-1 text-sm font-bold text-amber-700">Active prices are asking prices, not sold comps.</p>
       {market.error ? <p className="mt-2 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{market.error}</p> : null}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Metric label="Active" value={market.activeListingCount === null ? "Unavailable" : String(market.activeListingCount)} />
-        <Metric label="Sold" value={market.soldListingCount === null ? "Unavailable" : String(market.soldListingCount)} />
         <Metric label="Avg Active" value={market.averageActivePrice === null ? "Unavailable" : currency(market.averageActivePrice)} />
         <Metric label="Median Active" value={market.medianActivePrice === null ? "Unavailable" : currency(market.medianActivePrice)} />
+        <Metric label="Active Range" value={market.lowActivePrice === null || market.highActivePrice === null ? "Unavailable" : currency(market.lowActivePrice) + " - " + currency(market.highActivePrice)} />
+      </div>
+      <div className="mt-3 rounded-2xl bg-field p-3">
+        <p className="font-black">Sold Comps</p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+        <Metric label="Sold" value={market.soldListingCount === null ? "Unavailable" : String(market.soldListingCount)} />
         <Metric label="Avg Sold" value={market.averageSoldPrice === null ? "Unavailable" : currency(market.averageSoldPrice)} />
         <Metric label="Median Sold" value={market.medianSoldPrice === null ? "Unavailable" : currency(market.medianSoldPrice)} />
+        <Metric label="Sold Range" value={market.lowSoldPrice === null || market.highSoldPrice === null ? "Unavailable" : currency(market.lowSoldPrice) + " - " + currency(market.highSoldPrice)} />
+        <Metric label="Sell-through" value={market.sellThroughRate === null ? "Unavailable" : percent(market.sellThroughRate)} />
+        </div>
+        {market.manualSoldComps.length ? (
+          <div className="mt-3 space-y-2">
+            {market.manualSoldComps.map((comp, index) => (
+              <p key={index} className="rounded-xl bg-white p-2 text-sm text-slate-700">{currency(comp.price)} - {comp.condition || "Condition not noted"}{comp.notes ? " - " + comp.notes : ""}</p>
+            ))}
+          </div>
+        ) : null}
       </div>
       <p className="mt-3 text-sm text-slate-600">{market.confidenceNote}</p>
       <p className="mt-2 text-sm font-bold text-amber-700">{market.soldDataNote}</p>
@@ -473,10 +568,52 @@ function SettingsTab({ settings, setSettings }: { settings: ScoutSettings; setSe
           <NumberInput label="Shipping" value={settings.defaultShippingEstimate} onChange={(value) => setSettings({ ...settings, defaultShippingEstimate: value })} />
           <Toggle label="Buyer Pays Shipping" value={settings.buyerPaysShipping} onChange={(value) => setSettings({ ...settings, buyerPaysShipping: value })} />
           <Toggle label="Use AI Vision" value={settings.aiEnabled} onChange={(value) => setSettings({ ...settings, aiEnabled: value })} />
+          <button onClick={() => setSettings({ ...settings, compMode: settings.compMode === "activeOnly" ? "manualSold" : "activeOnly" })} className={(settings.compMode === "manualSold" ? "bg-ink text-white" : "bg-slate-100 text-slate-700") + " rounded-2xl p-3 text-left"}>
+            <span className="block text-xs font-black uppercase tracking-[0.12em] opacity-70">Comp Mode</span>
+            <span className="mt-1 block text-lg font-black">{settings.compMode === "manualSold" ? "Manual Sold" : "Active Only"}</span>
+          </button>
         </div>
-        <p className="mt-4 text-sm text-slate-500">Turn AI off when OpenAI quota is low. Manual search still uses eBay research when keys are configured.</p>
+        <p className="mt-4 text-sm text-slate-500">Active-only mode uses eBay asking prices. Manual sold comps mode lets you enter real sold prices and uses those for the BUY / MAYBE / PASS decision.</p>
       </Panel>
     </section>
+  );
+}
+
+function ManualSoldCompEditor({ comps, setComps }: { comps: ManualSoldComp[]; setComps: (value: ManualSoldComp[]) => void }) {
+  function updateComp(index: number, patch: Partial<ManualSoldComp>) {
+    setComps(comps.map((comp, currentIndex) => currentIndex === index ? { ...comp, ...patch } : comp));
+  }
+
+  function addComp() {
+    if (comps.length >= 10) return;
+    setComps([...comps, { price: 0, condition: "", notes: "" }]);
+  }
+
+  function removeComp(index: number) {
+    if (comps.length <= 3) return;
+    setComps(comps.filter((_, currentIndex) => currentIndex !== index));
+  }
+
+  return (
+    <div className="mt-3 space-y-3">
+      {comps.map((comp, index) => (
+        <div key={index} className="rounded-2xl bg-white p-3 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-black uppercase tracking-[0.12em] text-slate-500">Sold Comp {index + 1}</p>
+            {comps.length > 3 ? <button onClick={() => removeComp(index)} className="rounded-xl bg-red-50 px-2 py-1 text-xs font-black text-red-700">Remove</button> : null}
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <NumberInput label="Price" value={comp.price} onChange={(price) => updateComp(index, { price })} />
+            <TextInput label="Condition" value={comp.condition} onChange={(condition) => updateComp(index, { condition })} placeholder="Pre-owned" />
+          </div>
+          <label className="mt-2 block">
+            <span className="text-xs font-black uppercase tracking-[0.12em] text-slate-500">Notes</span>
+            <input value={comp.notes} onChange={(event) => updateComp(index, { notes: event.target.value })} placeholder="Similar color, better condition, free shipping, etc." className="mt-1 w-full rounded-2xl border-slate-300 bg-white" />
+          </label>
+        </div>
+      ))}
+      <button onClick={addComp} disabled={comps.length >= 10} className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 font-black disabled:text-slate-400">Add Sold Comp</button>
+    </div>
   );
 }
 
@@ -567,12 +704,6 @@ async function buildCacheKey(files: File[], note: string, purchaseCost: number, 
   return [parts.join("-"), note.trim().toLowerCase(), purchaseCost, settings.aiEnabled, settings.marketplaceFeePercent].join("|");
 }
 
-function blankToNull(value: string): number | null {
-  if (!value.trim()) return null;
-  const next = Number(value);
-  return Number.isFinite(next) ? next : null;
-}
-
 function exportNotes(history: SavedScan[]): void {
   const lines = history.map((item) => [
     item.dateScanned,
@@ -584,4 +715,23 @@ function exportNotes(history: SavedScan[]): void {
     item.notes
   ].join("\t"));
   navigator.clipboard.writeText(["Date\tDecision\tItem\tResale\tProfit\tSearch Terms\tNotes", ...lines].join("\n"));
+}
+
+function emptySoldComps(): ManualSoldComp[] {
+  return [
+    { price: 0, condition: "", notes: "" },
+    { price: 0, condition: "", notes: "" },
+    { price: 0, condition: "", notes: "" }
+  ];
+}
+
+function cleanManualSoldComps(comps: ManualSoldComp[]): ManualSoldComp[] {
+  return comps
+    .map((comp) => ({
+      price: normalizeNumber(comp.price),
+      condition: comp.condition.trim(),
+      notes: comp.notes.trim()
+    }))
+    .filter((comp) => comp.price > 0)
+    .slice(0, 10);
 }

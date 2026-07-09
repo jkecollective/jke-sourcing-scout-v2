@@ -8,6 +8,7 @@ export type ScoutSettings = {
   defaultShippingEstimate: number;
   buyerPaysShipping: boolean;
   aiEnabled: boolean;
+  compMode: "activeOnly" | "manualSold";
 };
 
 export type AiIdentification = {
@@ -36,8 +37,8 @@ export type EbayComparable = {
 
 export type EbayResearch = {
   query: string;
-  source: "ebay" | "unavailable";
-  label: "Active listings" | "Unavailable";
+  source: "ebay" | "manual" | "unavailable";
+  label: "Active Market Data" | "Manual Sold Comps" | "Unavailable";
   activeListingCount: number | null;
   soldListingCount: number | null;
   sellThroughRate: number | null;
@@ -50,9 +51,16 @@ export type EbayResearch = {
   lowActivePrice: number | null;
   highActivePrice: number | null;
   sampleListings: EbayComparable[];
+  manualSoldComps: ManualSoldComp[];
   soldDataNote: string;
   confidenceNote: string;
   error?: string;
+};
+
+export type ManualSoldComp = {
+  price: number;
+  condition: string;
+  notes: string;
 };
 
 export type BuyRecommendation = {
@@ -101,6 +109,7 @@ export type ManualCompInput = {
   soldListingCount?: number | null;
   averageSoldPrice?: number | null;
   medianSoldPrice?: number | null;
+  manualSoldComps?: ManualSoldComp[];
 };
 
 export type Platform = "eBay" | "Depop" | "Mercari" | "Poshmark" | "Vinted";

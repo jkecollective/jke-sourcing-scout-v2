@@ -1,4 +1,4 @@
-import type { AiIdentification, EbayComparable, EbayResearch } from "./types";
+import type { AiIdentification, EbayComparable, EbayResearch, ManualSoldComp } from "./types";
 import { roundMoney } from "./utils";
 
 export async function researchEbay(item: AiIdentification | string): Promise<EbayResearch> {
@@ -59,7 +59,7 @@ async function fetchActiveListings(query: string, token: string): Promise<EbayRe
   return {
     query,
     source: "ebay",
-    label: "Active listings",
+    label: "Active Market Data",
     activeListingCount: Number(data.total ?? prices.length),
     soldListingCount: null,
     sellThroughRate: null,
@@ -72,6 +72,7 @@ async function fetchActiveListings(query: string, token: string): Promise<EbayRe
     lowActivePrice: prices.length ? roundMoney(prices[0]) : null,
     highActivePrice: prices.length ? roundMoney(prices[prices.length - 1]) : null,
     sampleListings,
+    manualSoldComps: [],
     soldDataNote: "Sold comps unavailable from current API route.",
     confidenceNote: prices.length
       ? "Active listing data came from eBay Browse API. Active prices are asking prices, not sold comps."
@@ -85,29 +86,38 @@ export function researchFromManualComps(params: {
   soldListingCount?: number | null;
   averageSoldPrice?: number | null;
   medianSoldPrice?: number | null;
+  currentResearch?: EbayResearch | null;
+  manualSoldComps?: ManualSoldComp[];
 }): EbayResearch {
-  const active = nullableNumber(params.activeListingCount);
-  const sold = nullableNumber(params.soldListingCount);
-  const averageSold = nullableNumber(params.averageSoldPrice);
-  const medianSold = nullableNumber(params.medianSoldPrice);
+  const manualSoldComps = normalizeManualSoldComps(params.manualSoldComps ?? []);
+  const manualPrices = manualSoldComps.map((comp) => comp.price).sort((a, b) => a - b);
+  const active = nullableNumber(params.activeListingCount) ?? params.currentResearch?.activeListingCount ?? null;
+  const sold = manualPrices.length || nullableNumber(params.soldListingCount);
+  const averageSold = manualPrices.length ? average(manualPrices) : nullableNumber(params.averageSoldPrice);
+  const medianSold = manualPrices.length ? calculateMedian(manualPrices) : nullableNumber(params.medianSoldPrice);
   return {
     query: params.query,
-    source: "unavailable",
-    label: "Unavailable",
+    source: "manual",
+    label: "Manual Sold Comps",
     activeListingCount: active,
     soldListingCount: sold,
     sellThroughRate: active && sold !== null ? sold / active : null,
-    averageSoldPrice: averageSold,
-    medianSoldPrice: medianSold,
-    lowSoldPrice: null,
-    highSoldPrice: null,
-    averageActivePrice: null,
-    medianActivePrice: null,
-    lowActivePrice: null,
-    highActivePrice: null,
-    sampleListings: [],
-    soldDataNote: sold === null ? "Sold comps unavailable from current API route." : "Sold comps entered manually.",
-    confidenceNote: "Manual comp fields were used for the sourcing decision."
+    averageSoldPrice: averageSold === null ? null : roundMoney(averageSold),
+    medianSoldPrice: medianSold === null ? null : roundMoney(medianSold),
+    lowSoldPrice: manualPrices.length ? roundMoney(manualPrices[0]) : null,
+    highSoldPrice: manualPrices.length ? roundMoney(manualPrices[manualPrices.length - 1]) : null,
+    averageActivePrice: params.currentResearch?.averageActivePrice ?? null,
+    medianActivePrice: params.currentResearch?.medianActivePrice ?? null,
+    lowActivePrice: params.currentResearch?.lowActivePrice ?? null,
+    highActivePrice: params.currentResearch?.highActivePrice ?? null,
+    sampleListings: params.currentResearch?.sampleListings ?? [],
+    manualSoldComps,
+    soldDataNote: manualPrices.length
+      ? "Sold comps entered manually. These are treated as sold data for the decision."
+      : "Sold comps unavailable from current API route.",
+    confidenceNote: manualPrices.length
+      ? "Decision is based on manual sold prices plus active eBay competition when available."
+      : "Manual comp fields were used for the sourcing decision."
   };
 }
 
@@ -128,6 +138,7 @@ function unavailable(query: string, error: string): EbayResearch {
     lowActivePrice: null,
     highActivePrice: null,
     sampleListings: [],
+    manualSoldComps: [],
     soldDataNote: "Sold comps unavailable from current API route.",
     confidenceNote: "eBay market data is unavailable.",
     error
@@ -175,4 +186,19 @@ function calculateMedian(values: number[]): number | null {
 function nullableNumber(value: unknown): number | null {
   const next = Number(value);
   return Number.isFinite(next) ? next : null;
+}
+
+function average(values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function normalizeManualSoldComps(comps: ManualSoldComp[]): ManualSoldComp[] {
+  return comps
+    .map((comp) => ({
+      price: roundMoney(Number(comp.price)),
+      condition: String(comp.condition ?? "").trim(),
+      notes: String(comp.notes ?? "").trim()
+    }))
+    .filter((comp) => Number.isFinite(comp.price) && comp.price > 0)
+    .slice(0, 10);
 }
